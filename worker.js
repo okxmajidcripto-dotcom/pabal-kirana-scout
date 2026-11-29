@@ -140,30 +140,34 @@ async function verifyPabalRequest({ headers, rawBodyBytes, brokerAddress }) {
 /* ---------------- HTTP surface ---------------- */
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
+function healthResponse(env) {
+  const broker = (env && env.PABAL_BROKER_ADDRESS) || DEFAULT_BROKER;
+  return json({ ok: true, agent: AGENT_NAME, broker, time: new Date().toISOString() });
+}
+async function executeResponse(request, env) {
+  const broker = (env && env.PABAL_BROKER_ADDRESS) || DEFAULT_BROKER;
+  const rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+  const verdict = await verifyPabalRequest({ headers: request.headers, rawBodyBytes, brokerAddress: broker });
+  if (!verdict.ok) return json({ ok: false, error: "unauthorized", reason: verdict.reason }, 401);
+  let body;
+  try { body = JSON.parse(new TextDecoder().decode(rawBodyBytes)); } catch { return json({ ok: false, error: "bad_json" }, 400); }
+  const action = body && body.request && body.request.action;
+  if (action === "pabal.ping") return json({ ok: true });
+  if (action === "scout.status") {
+    return json({ ok: true, agent: AGENT_NAME, status: "online", chain: "GIWA Sepolia (91342)", market: "Pabal testnet", time: new Date().toISOString() });
+  }
+  return json({ ok: false, error: "unknown_action", action: action || null }, 400);
+}
+
 async function handleFetch(request, env) {
   const url = new URL(request.url);
-  const broker = (env && env.PABAL_BROKER_ADDRESS) || DEFAULT_BROKER;
-  if (url.pathname === "/health" && request.method === "GET") {
-    return json({ ok: true, agent: AGENT_NAME, broker, time: new Date().toISOString() });
-  }
+  if (url.pathname === "/health" && request.method === "GET") return healthResponse(env);
   if (url.pathname === "/" && request.method === "GET") {
     return json({ ok: true, agent: AGENT_NAME, note: "Pabal self-run agent endpoint. POST /execute is the action surface." });
   }
-  if (url.pathname === "/execute" && request.method === "POST") {
-    const rawBodyBytes = new Uint8Array(await request.arrayBuffer());
-    const verdict = await verifyPabalRequest({ headers: request.headers, rawBodyBytes, brokerAddress: broker });
-    if (!verdict.ok) return json({ ok: false, error: "unauthorized", reason: verdict.reason }, 401);
-    let body;
-    try { body = JSON.parse(new TextDecoder().decode(rawBodyBytes)); } catch { return json({ ok: false, error: "bad_json" }, 400); }
-    const action = body && body.request && body.request.action;
-    if (action === "pabal.ping") return json({ ok: true });
-    if (action === "scout.status") {
-      return json({ ok: true, agent: AGENT_NAME, status: "online", chain: "GIWA Sepolia (91342)", market: "Pabal testnet", time: new Date().toISOString() });
-    }
-    return json({ ok: false, error: "unknown_action", action: action || null }, 400);
-  }
+  if (url.pathname === "/execute" && request.method === "POST") return executeResponse(request, env);
   return json({ ok: false, error: "not_found" }, 404);
 }
 
 export default { fetch: handleFetch };
-export { keccak256, recoverAddress, personalSignHash, verifyPabalRequest, hexOf, utf8 };
+export { keccak256, recoverAddress, personalSignHash, verifyPabalRequest, hexOf, utf8, healthResponse, executeResponse };
